@@ -151,6 +151,8 @@ main {
 
 #empty { padding: 24px 4px 0; font-size: 20px; color: var(--soft); }
 #add-area { margin-top: 22px; }
+.pack-buttons { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
+.pack-buttons .pill { flex: 1 0 auto; min-height: 52px; }
 #version { margin-top: 14px; text-align: center; font-size: 14px; color: var(--soft); }
 
 /* ---------- Player ---------- */

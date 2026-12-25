@@ -23,6 +23,10 @@ The owner is a beginner to app-making: explain steps plainly, keep the code simp
 - **Sleep timer:** at time up, looping goes off so the song finishes, then `ended`
   stays quiet (pauses at once if over 10 min of the song are left). Checked on
   `timeupdate`, as plain timers may stall on the lock screen. Not kept over a restart.
+- **Song packs** (`zip.js` + `openPack` / `makePack`): a plain uncompressed zip with
+  `pack.json`, `songs/`, `photos/`, sent by the Share sheet (AirDrop). Opening one makes
+  matching ids match the pack (name, picture, colour, groups, order), adds new songs, and
+  never removes any. All or nothing. Packs hold the music: never commit or host one.
 - iPhone doesn't let web pages set the volume, so there's no volume control.
 - **Every published change bumps** `APP_VERSION` in `app.js` and `VERSION` in `sw.js`.
   New files go in `sw.js`'s `FILES`. Cache names need the `again-` prefix: all

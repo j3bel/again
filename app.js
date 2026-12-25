@@ -1,6 +1,6 @@
 'use strict';
 
-const APP_VERSION = 2; // bump together with VERSION in sw.js
+const APP_VERSION = 3; // bump together with VERSION in sw.js
 
 const EMOJIS = ['🦄', '🐻', '🚌', '⭐', '🐸', '🌈', '🦁', '🐟', '🚀', '🐰', '🦆', '🌙',
   '❄️', '🦖', '🐝', '👑', '🐶', '🐱', '🍎', '🎈', '🚂', '🦋', '🌻', '💃'];
@@ -327,6 +327,10 @@ function chooseGroup(name) {
 }
 
 function render() {
+  if (readyPack) { // something may have changed since it was made
+    readyPack = null;
+    setShareButton('Share song pack', false);
+  }
   const groups = allGroups();
   if (group && !groups.includes(group)) { chooseGroup(''); return; }
   $('groups').hidden = editing || !groups.length;
@@ -339,6 +343,7 @@ function render() {
   $('sleep').hidden = none || editing;
   $('empty').hidden = !none;
   $('add-area').hidden = !(none || editing);
+  $('share-pack').hidden = none;
   $('player').hidden = none || editing;
   $('edit').hidden = none;
   $('edit').textContent = editing ? 'Done' : 'Edit';
@@ -476,6 +481,146 @@ $('song-files').addEventListener('change', async () => {
   else if (unplayable.length) toast(`This phone can't play ${unplayable.join(', ')}. MP3 and M4A files work; streaming-service downloads are locked.`);
   else if (failed) toast(`${failed} song${failed > 1 ? 's' : ''} couldn't be saved. Try adding again.`);
   // Ask the phone not to clear the songs when it's short of space.
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+});
+
+// ---------- Song packs: every song, picture and group in one file ----------
+// A pack is an ordinary zip: pack.json plus the sounds and photos.
+
+const PACK_NAME = 'Again song pack.zip';
+let readyPack = null; // made, but the phone wanted a fresh tap before sharing
+
+async function makePack() {
+  const files = [];
+  const list = [];
+  for (const [i, song] of songs.entries()) {
+    const sound = await database('readonly', (_, audioStore) => audioStore.get(song.id));
+    if (!sound) throw new Error('missing');
+    const ending = Object.keys(TYPES).find((key) => TYPES[key] === sound.type)
+      || (/m4a|mp4/.test(sound.type) ? 'm4a' : 'mp3');
+    const base = `${String(i + 1).padStart(2, '0')} ${song.name.replace(/[^\p{L}\p{N} '-]/gu, '').trim() || 'Song'}`;
+    const entry = { id: song.id, name: song.name, emoji: song.emoji, color: song.color,
+      groups: groupsOf(song), sound: `songs/${base}.${ending}`, soundType: sound.type };
+    files.push({ name: entry.sound, blob: sound });
+    if (song.photo) {
+      entry.photo = `photos/${base}.jpg`;
+      files.push({ name: entry.photo, blob: song.photo });
+    }
+    list.push(entry);
+  }
+  const info = JSON.stringify({ app: 'Again!', packFormat: 1, songs: list }, null, 2);
+  files.unshift({ name: 'pack.json', blob: new Blob([info]) });
+  return new File([await makeZip(files)], PACK_NAME, { type: 'application/zip' });
+}
+
+function setShareButton(text, busy) {
+  $('share-pack').textContent = text;
+  $('share-pack').disabled = busy;
+}
+
+$('share-pack').addEventListener('click', async () => {
+  let pack = readyPack;
+  readyPack = null;
+  if (!pack) {
+    setShareButton('Getting ready…', true);
+    try {
+      pack = await makePack();
+    } catch {
+      setShareButton('Share song pack', false);
+      toast("Couldn't make the song pack. Try again.");
+      return;
+    }
+  }
+  setShareButton('Share song pack', false);
+  if (navigator.canShare && navigator.canShare({ files: [pack] })) {
+    try {
+      await navigator.share({ files: [pack] });
+    } catch (error) {
+      if (error.name === 'NotAllowedError') { // took too long since the tap
+        readyPack = pack;
+        setShareButton('Ready: tap to send', false);
+      } else if (error.name !== 'AbortError') { // AbortError = closed the share sheet
+        toast("Couldn't share the song pack");
+      }
+    }
+    return;
+  }
+  const link = element('a'); // computers: save it instead
+  link.href = URL.createObjectURL(pack);
+  link.download = PACK_NAME;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+});
+
+// Songs already here are updated to match the pack, new ones are added,
+// and nothing is ever removed.
+async function openPack(file) {
+  const files = await readZip(file);
+  if (!files.has('pack.json')) throw new Error('not a pack');
+  const info = JSON.parse(await (await files.get('pack.json')()).text());
+  if (info.app !== 'Again!' || info.packFormat !== 1 || !Array.isArray(info.songs)) throw new Error('not a pack');
+
+  const result = { added: 0, updated: 0, unplayable: 0 };
+  const packed = [];
+  const sounds = new Map();
+  for (const entry of info.songs) {
+    const id = String(entry.id);
+    const isNew = !songs.some((s) => s.id === id);
+    if (isNew) {
+      const sound = await files.get(entry.sound)(String(entry.soundType));
+      const url = URL.createObjectURL(sound);
+      const playable = await canPlay(url);
+      URL.revokeObjectURL(url);
+      if (!playable) { result.unplayable += 1; continue; }
+      sounds.set(id, sound);
+    }
+    packed.push({
+      id,
+      name: String(entry.name).slice(0, 60),
+      emoji: EMOJIS.includes(entry.emoji) ? entry.emoji : EMOJIS[0],
+      color: COLORS.includes(entry.color) ? entry.color : COLORS[0],
+      photo: entry.photo ? await files.get(entry.photo)('image/jpeg') : null,
+      groups: (Array.isArray(entry.groups) ? entry.groups : []).map((g) => String(g).slice(0, 24)),
+    });
+    result[isNew ? 'added' : 'updated'] += 1;
+  }
+
+  const extras = songs.filter((s) => !packed.some((p) => p.id === s.id));
+  const all = [...packed, ...extras].map((song, order) => ({ ...song, order }));
+  await database('readwrite', (songStore, audioStore) => {
+    for (const song of all) songStore.put(song);
+    for (const [id, sound] of sounds) audioStore.put(sound, id);
+  });
+  songs = all;
+  for (const [id, sound] of sounds) urls.set(id, URL.createObjectURL(sound));
+  songs.forEach(loadPicture);
+  if (!currentSong()) currentId = songs.length ? songs[0].id : null;
+  return result;
+}
+
+$('open-pack').addEventListener('click', () => $('pack-file').click());
+$('pack-file').addEventListener('change', async () => {
+  const file = $('pack-file').files[0];
+  $('pack-file').value = '';
+  if (!file) return;
+  $('open-pack').disabled = true;
+  $('open-pack').textContent = 'Opening…';
+  let message;
+  try {
+    const { added, updated, unplayable } = await openPack(file);
+    message = `Pack opened: ${added} added, ${updated} already here`;
+    if (unplayable) message += `, ${unplayable} can't play on this phone`;
+  } catch (error) {
+    message = error.name === 'QuotaExceededError'
+      ? 'This phone is out of space for songs'
+      : "That file isn't a complete Again! song pack. Nothing was changed.";
+  }
+  $('open-pack').disabled = false;
+  $('open-pack').textContent = 'Open a song pack';
+  readyPack = null;
+  setShareButton('Share song pack', false);
+  chooseGroup('');
+  toast(message);
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 });
 
