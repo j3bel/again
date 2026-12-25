@@ -18,10 +18,14 @@
 
   <header>
     <h1>Again!</h1>
-    <button id="edit" class="pill" type="button" hidden>Edit</button>
+    <div class="header-buttons">
+      <button id="sleep" class="pill" type="button" hidden></button>
+      <button id="edit" class="pill" type="button" hidden>Edit</button>
+    </div>
   </header>
 
   <main>
+    <div id="groups" role="group" aria-label="Groups" hidden></div>
     <div id="songs"></div>
 
     <section id="empty" hidden>
@@ -50,9 +54,12 @@
   <!-- Change one song -->
   <dialog id="sheet" aria-labelledby="sheet-title">
     <form id="sheet-form" method="dialog">
-      <h2 id="sheet-title">Change song</h2>
+      <h2 id="sheet-title" tabindex="-1" autofocus>Change song</h2>
       <label for="name">Name</label>
       <input id="name" type="text" autocomplete="off" enterkeyhint="done" maxlength="60">
+      <h3>Groups</h3>
+      <div id="song-groups" class="chips"></div>
+      <input id="new-group" type="text" aria-label="New group" placeholder="New group, like Bedtime" autocomplete="off" enterkeyhint="done" maxlength="24">
       <h3>Picture</h3>
       <div id="emojis"></div>
       <button id="photo" class="pill" type="button">Use a photo</button>
@@ -64,6 +71,17 @@
         <button id="delete" class="pill danger" type="button">Delete song</button>
       </div>
     </form>
+  </dialog>
+
+  <!-- Sleep timer -->
+  <dialog id="sleep-sheet" aria-labelledby="sleep-title">
+    <h2 id="sleep-title">Sleep timer</h2>
+    <p class="hint">When the time is up, the song finishes and then the music stops.</p>
+    <div id="sleep-choices"></div>
+    <div class="sheet-buttons">
+      <button id="sleep-off" class="pill" type="button">Turn off timer</button>
+      <button id="sleep-close" class="pill" type="button">Cancel</button>
+    </div>
   </dialog>
 
   <input id="song-files" type="file" accept="audio/*,.mp3,.m4a,.aac,.wav,.flac" multiple hidden>

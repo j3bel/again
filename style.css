@@ -49,6 +49,9 @@ header {
 }
 h1 { font-size: 32px; font-weight: 800; }
 
+.header-buttons { display: flex; gap: 8px; }
+#sleep.on { background: var(--sun); color: var(--ink); }
+
 .pill {
   min-height: 44px;
   padding: 0 18px;
@@ -72,6 +75,15 @@ main {
   margin: 0 auto;
   padding: 6px 16px calc(150px + env(safe-area-inset-bottom));
 }
+
+/* ---------- Groups ---------- */
+
+#groups { display: flex; gap: 8px; margin: 0 -16px 10px; padding: 4px 16px; overflow-x: auto; touch-action: pan-x; scrollbar-width: none; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.chips:empty { display: none; }
+.chip { flex: none; min-height: 44px; padding: 0 18px; border-radius: 22px; background: var(--panel); }
+.chip[aria-pressed=true] { background: #fff; color: var(--ink); }
+.row small { display: block; font-size: 14px; color: var(--soft); }
 
 /* ---------- Song tiles ---------- */
 
@@ -186,6 +198,7 @@ dialog {
   overflow-y: auto;
 }
 dialog::backdrop { background: rgb(0 0 0 / .55); }
+h2:focus { outline: 0; }
 h2 { font-size: 24px; margin-bottom: 14px; }
 h3, label { display: block; margin: 18px 0 8px; font-size: 15px; font-weight: 600; color: var(--soft); }
 input[type=text] {
@@ -208,6 +221,8 @@ input[type=text] {
 #colors { display: flex; flex-wrap: wrap; gap: 10px; }
 #colors button { width: 44px; height: 44px; border-radius: 50%; background: var(--color); }
 #colors button[aria-pressed=true] { box-shadow: 0 0 0 3px var(--bg), 0 0 0 6px #fff; }
+.hint { color: var(--soft); }
+#sleep-choices { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 18px; }
 .sheet-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 26px; }
 .sheet-buttons .big { grid-column: 1 / -1; }
 

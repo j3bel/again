@@ -4,7 +4,7 @@
 // (The songs are not here: they live in the phone's database, see app.js.)
 
 const PREFIX = 'again-';
-const VERSION = PREFIX + 'v1';
+const VERSION = PREFIX + 'v2';
 const FILES = [
   './',
   'index.html',

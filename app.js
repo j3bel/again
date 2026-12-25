@@ -1,6 +1,6 @@
 'use strict';
 
-const APP_VERSION = 1; // bump together with VERSION in sw.js
+const APP_VERSION = 2; // bump together with VERSION in sw.js
 
 const EMOJIS = ['🦄', '🐻', '🚌', '⭐', '🐸', '🌈', '🦁', '🐟', '🚀', '🐰', '🦆', '🌙',
   '❄️', '🦖', '🐝', '👑', '🐶', '🐱', '🍎', '🎈', '🚂', '🦋', '🌻', '💃'];
@@ -44,6 +44,7 @@ const urls = new Map();     // song id -> link to its sound, ready before it's t
 const pictures = new Map(); // song id -> link to its photo
 let currentId = localStorage.getItem('again-song');
 let repeat = localStorage.getItem('again-repeat') === 'all' ? 'all' : 'one';
+let group = localStorage.getItem('again-group') || ''; // '' = all songs
 let editing = false;
 
 const audio = new Audio();
@@ -52,6 +53,10 @@ let loadedId = null;   // the song `audio` holds now
 let retried = false;   // one automatic retry per song start
 
 const currentSong = () => songs.find((s) => s.id === currentId);
+const groupsOf = (song) => song.groups || []; // songs from version 1 have none
+const allGroups = () => [...new Set(songs.flatMap(groupsOf))].sort((a, b) => a.localeCompare(b));
+// The songs on screen, which are also the ones "Next" and "Repeat all" go through.
+const playlist = () => (group ? songs.filter((s) => groupsOf(s).includes(group)) : songs);
 
 // ---------- Playing ----------
 
@@ -63,12 +68,16 @@ function load(song) {
 
 function setLoop() {
   // With one song there's nothing else to move on to.
-  audio.loop = repeat === 'one' || songs.length === 1;
+  const list = playlist();
+  const onlyOne = list.length === 1 && list[0].id === loadedId;
+  audio.loop = !sleepIsUp() && (repeat === 'one' || onlyOne);
 }
 
 // Everything here happens straight away, with no waiting on the database:
 // iPhone only lets the next song start on the lock screen if there's no gap.
 function play(song) {
+  // The timer ran out while nothing was playing: it has done its job.
+  if (sleepIsUp() && audio.paused) setSleep(0);
   const isNew = song.id !== currentId;
   currentId = song.id;
   localStorage.setItem('again-song', song.id);
@@ -90,21 +99,27 @@ function startAudio() {
 }
 
 function toggle() {
-  const song = currentSong() || songs[0];
+  const list = playlist();
+  const song = list.find((s) => s.id === currentId) || list[0];
   if (!song) return;
   if (audio.paused) play(song);
   else audio.pause();
 }
 
 function step(by) {
-  if (!songs.length) return;
-  const at = songs.findIndex((s) => s.id === currentId);
-  const song = songs[(Math.max(at, 0) + by + songs.length) % songs.length];
+  const list = playlist();
+  if (!list.length) return;
+  const at = list.findIndex((s) => s.id === currentId);
+  const to = at < 0 ? 0 : (at + by + list.length) % list.length; // -1: playing song is in another group
+  const song = list[to];
   if (song.id === loadedId) audio.currentTime = 0;
   play(song);
 }
 
-audio.addEventListener('ended', () => step(1)); // never fires while looping
+audio.addEventListener('ended', () => { // never fires while looping
+  if (sleepIsUp()) setSleep(0); // and stay quiet
+  else step(1);
+});
 
 // After a long time in the background, iPhone can drop its hold on the sound.
 // Fetch it again from the database and carry on from the same place.
@@ -140,7 +155,65 @@ for (const type of ['play', 'pause']) {
 audio.addEventListener('timeupdate', () => {
   const ring = document.querySelector('.current .ring');
   if (ring) ring.style.setProperty('--p', audio.duration ? audio.currentTime / audio.duration : 0);
+  checkSleep();
 });
+
+// ---------- Sleep timer ----------
+// When the time is up the song stops looping, so it plays to its end and the
+// 'ended' handler above leaves it quiet. Checked while the sound plays, since
+// that keeps going on the lock screen when ordinary timers may not.
+
+const SLEEP_MINUTES = [15, 30, 60];
+const LONG_WAIT = 10 * 60; // seconds: don't wait for the end of an hour of rain sounds
+let sleepAt = 0;           // the moment the time is up; 0 = timer off
+
+function sleepIsUp() {
+  return sleepAt > 0 && Date.now() >= sleepAt;
+}
+
+function setSleep(minutes) {
+  sleepAt = minutes ? Date.now() + minutes * 60000 : 0;
+  setLoop();
+  showSleep();
+}
+
+function checkSleep() {
+  if (!sleepAt) return;
+  if (sleepIsUp()) {
+    if (audio.paused && !audio.ended) setSleep(0);
+    else if (audio.duration - audio.currentTime > LONG_WAIT) {
+      audio.pause();
+      setSleep(0);
+    } else setLoop();
+  }
+  showSleep();
+}
+setInterval(checkSleep, 5000); // keeps the minutes right while paused
+
+function showSleep() {
+  const left = Math.ceil((sleepAt - Date.now()) / 60000);
+  const text = !sleepAt ? 'Sleep' : left > 0 ? `${left} min` : 'Last song';
+  if ($('sleep').textContent !== text) $('sleep').textContent = text;
+  $('sleep').setAttribute('aria-label', sleepAt ? `Sleep timer: ${text}` : 'Sleep timer');
+  $('sleep').classList.toggle('on', sleepAt > 0);
+}
+
+$('sleep-choices').append(...SLEEP_MINUTES.map((minutes) => {
+  const button = element('button', 'big', `${minutes} min`);
+  button.type = 'button';
+  button.addEventListener('click', () => {
+    setSleep(minutes);
+    $('sleep-sheet').close();
+  });
+  return button;
+}));
+$('sleep').addEventListener('click', () => {
+  $('sleep-off').disabled = !sleepAt;
+  $('sleep-off').hidden = !sleepAt;
+  $('sleep-sheet').showModal();
+});
+$('sleep-off').addEventListener('click', () => { setSleep(0); $('sleep-sheet').close(); });
+$('sleep-close').addEventListener('click', () => $('sleep-sheet').close());
 
 // Name and buttons on the lock screen, in the car and on headphones.
 function showOnLockScreen(song) {
@@ -167,7 +240,7 @@ function showRepeat() {
       <path d="M17 2.5l3.5 3.5L17 9.5M3.5 11V9a3 3 0 0 1 3-3h14M7 21.5L3.5 18 7 14.5M20.5 13v2a3 3 0 0 1-3 3h-14"/>
       ${one ? '<path d="M11 10.6l1.3-.8v4.6"/>' : ''}
     </svg>
-    <span>${one ? 'Repeat this song' : 'Repeat all songs'}</span>`;
+    <span>${one ? 'Repeat this song' : group ? 'Repeat this group' : 'Repeat all songs'}</span>`;
 }
 
 $('mode').addEventListener('click', () => {
@@ -220,7 +293,9 @@ function editRow(song, index) {
   row.style.setProperty('--color', song.color);
   const open = element('button', 'open');
   open.type = 'button';
-  open.append(disc(song), element('span', '', song.name));
+  const words = element('span', '', song.name);
+  if (groupsOf(song).length) words.append(element('small', '', groupsOf(song).join(', ')));
+  open.append(disc(song), words);
   open.addEventListener('click', () => openSheet(song));
   row.append(open);
   for (const [by, arrow, word] of [[-1, '↑', 'up'], [1, '↓', 'down']]) {
@@ -234,11 +309,34 @@ function editRow(song, index) {
   return row;
 }
 
+function chip(text, on, onTap) {
+  const button = element('button', 'chip', text);
+  button.type = 'button';
+  button.setAttribute('aria-pressed', on);
+  button.addEventListener('click', onTap);
+  return button;
+}
+
+// Switching group never interrupts the song that's playing.
+function chooseGroup(name) {
+  group = name;
+  localStorage.setItem('again-group', name);
+  setLoop();
+  showRepeat();
+  render();
+}
+
 function render() {
+  const groups = allGroups();
+  if (group && !groups.includes(group)) { chooseGroup(''); return; }
+  $('groups').hidden = editing || !groups.length;
+  $('groups').replaceChildren(...['', ...groups].map((name) => (
+    chip(name || 'All', name === group, () => chooseGroup(name)))));
   const none = songs.length === 0;
   if (none) editing = false;
   document.body.classList.toggle('editing', editing);
-  $('songs').replaceChildren(...songs.map(editing ? editRow : tile));
+  $('songs').replaceChildren(...(editing ? songs.map(editRow) : playlist().map(tile)));
+  $('sleep').hidden = none || editing;
   $('empty').hidden = !none;
   $('add-area').hidden = !(none || editing);
   $('player').hidden = none || editing;
@@ -333,6 +431,7 @@ async function addSong(file) {
     emoji: leastUsed('emoji', EMOJIS),
     color: leastUsed('color', COLORS),
     photo: null,
+    groups: [],
     order: songs.length ? songs[songs.length - 1].order + 1 : 0,
   };
   try {
@@ -372,8 +471,7 @@ $('song-files').addEventListener('change', async () => {
   }
   $('add').disabled = false;
   $('add').textContent = 'Add songs';
-  setLoop();
-  render();
+  chooseGroup(''); // so the new songs are on screen
   if (full) toast('This phone is out of space for songs');
   else if (unplayable.length) toast(`This phone can't play ${unplayable.join(', ')}. MP3 and M4A files work; streaming-service downloads are locked.`);
   else if (failed) toast(`${failed} song${failed > 1 ? 's' : ''} couldn't be saved. Try adding again.`);
@@ -402,8 +500,10 @@ function openSheet(song) {
   draft = { ...song };
   deleteArmed = false;
   $('name').value = song.name;
+  $('new-group').value = '';
   showDraft();
   $('sheet').showModal();
+  $('sheet').scrollTop = 0;
 }
 
 function choices(box, list, key, setUp) {
@@ -422,6 +522,12 @@ function choices(box, list, key, setUp) {
 }
 
 function showDraft() {
+  const mine = groupsOf(draft);
+  $('song-groups').replaceChildren(...allGroups().map((name) => (
+    chip(name, mine.includes(name), () => {
+      draft.groups = mine.includes(name) ? mine.filter((g) => g !== name) : [...mine, name];
+      showDraft();
+    }))));
   choices($('emojis'), EMOJIS, 'emoji', (b, value) => { b.textContent = value; });
   choices($('colors'), COLORS, 'color', (b, value, i) => {
     b.style.setProperty('--color', value);
@@ -475,6 +581,12 @@ function loadPicture(song) {
 $('sheet-form').addEventListener('submit', async (event) => {
   event.preventDefault();
   const song = { ...draft, name: $('name').value.trim() || draft.name };
+  const typed = $('new-group').value.trim();
+  if (typed) {
+    // "bedtime" joins an existing "Bedtime" instead of making a second one.
+    const name = allGroups().find((g) => g.toLowerCase() === typed.toLowerCase()) || typed;
+    song.groups = [...new Set([...groupsOf(song), name])];
+  }
   try {
     await database('readwrite', (store) => { store.put(song); });
   } catch {
@@ -484,6 +596,7 @@ $('sheet-form').addEventListener('submit', async (event) => {
   songs = songs.map((s) => (s.id === song.id ? song : s));
   loadPicture(song);
   if (song.id === loadedId) showOnLockScreen(song);
+  setLoop();
   $('sheet').close();
   render();
 });
@@ -534,6 +647,7 @@ async function loadSound(id) {
 async function start() {
   $('version').textContent = `Version ${APP_VERSION}`;
   showRepeat();
+  showSleep();
   try {
     db = await openDb();
     songs = await database('readonly', (store) => store.getAll());
