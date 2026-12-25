@@ -225,6 +225,14 @@ input[type=text] {
 #colors button[aria-pressed=true] { box-shadow: 0 0 0 3px var(--bg), 0 0 0 6px #fff; }
 .hint { color: var(--soft); }
 #sleep-choices { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 18px; }
+fieldset { border: 0; padding: 0; min-width: 0; }
+fieldset:disabled { opacity: .4; }
+.trim-row { display: grid; grid-template-columns: 44px 1fr 44px; align-items: center; gap: 4px 10px; margin-bottom: 12px; }
+.trim-row label { grid-column: 1 / -1; margin: 0; color: var(--text); }
+.trim-row output { float: right; font-variant-numeric: tabular-nums; }
+.trim-row input { width: 100%; min-width: 0; height: 44px; accent-color: var(--sun); }
+.nudge { height: 44px; border-radius: 50%; background: var(--panel); font-size: 24px; line-height: 1; }
+.hear-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
 .sheet-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 26px; }
 .sheet-buttons .big { grid-column: 1 / -1; }
 

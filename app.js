@@ -1,6 +1,6 @@
 'use strict';
 
-const APP_VERSION = 3; // bump together with VERSION in sw.js
+const APP_VERSION = 4; // bump together with VERSION in sw.js
 
 const EMOJIS = ['🦄', '🐻', '🚌', '⭐', '🐸', '🌈', '🦁', '🐟', '🚀', '🐰', '🦆', '🌙',
   '❄️', '🦖', '🐝', '👑', '🐶', '🐱', '🍎', '🎈', '🚂', '🦋', '🌻', '💃'];
@@ -60,17 +60,63 @@ const playlist = () => (group ? songs.filter((s) => groupsOf(s).includes(group))
 
 // ---------- Playing ----------
 
-function load(song) {
+let startAt = 0; // where to begin once the song is open
+
+function load(song, at = song.start || 0) {
   loadedId = song.id;
+  startAt = at;
   audio.src = urls.get(song.id);
   setLoop();
 }
 
-function setLoop() {
+// Runs before any sound comes out, so a trimmed start is never heard.
+audio.addEventListener('loadedmetadata', () => {
+  if (startAt && startAt < audio.duration - 0.5) audio.currentTime = startAt;
+});
+
+// Trimmed songs keep their whole file; `start` / `end` (seconds) say what to play.
+const loadedSong = () => songs.find((s) => s.id === loadedId) || {};
+const startOfSong = () => {
+  const start = loadedSong().start || 0;
+  return start < audio.duration - 0.5 ? start : 0;
+};
+const endOfSong = () => Math.min(loadedSong().end || Infinity, audio.duration || Infinity);
+
+function repeating() {
   // With one song there's nothing else to move on to.
   const list = playlist();
   const onlyOne = list.length === 1 && list[0].id === loadedId;
-  audio.loop = !sleepIsUp() && (repeat === 'one' || onlyOne);
+  return !sleepIsUp() && (repeat === 'one' || onlyOne);
+}
+
+// The phone's own looping is smoothest, but always plays the whole file:
+// trimmed songs go round through songFinished() instead.
+function setLoop() {
+  const { start, end } = loadedSong();
+  audio.loop = repeating() && !start && !end;
+}
+
+function songFinished() {
+  if (sleepIsUp()) {
+    audio.pause();
+    audio.currentTime = startOfSong();
+    setSleep(0); // and stay quiet
+  } else if (repeating()) {
+    audio.currentTime = startOfSong();
+    if (audio.paused) startAudio();
+  } else step(1);
+}
+
+// Stops at a trimmed end. The phone only reports the time about 4 times a
+// second, so the last moment is timed exactly.
+let endTimer;
+function checkEnd() {
+  clearTimeout(endTimer);
+  const { end } = loadedSong();
+  if (!end || audio.paused || audio.seeking) return;
+  const left = end - audio.currentTime;
+  if (left <= 0.01) songFinished();
+  else if (left < 0.6) endTimer = setTimeout(checkEnd, left * 1000);
 }
 
 // Everything here happens straight away, with no waiting on the database:
@@ -112,13 +158,12 @@ function step(by) {
   const at = list.findIndex((s) => s.id === currentId);
   const to = at < 0 ? 0 : (at + by + list.length) % list.length; // -1: playing song is in another group
   const song = list[to];
-  if (song.id === loadedId) audio.currentTime = 0;
+  if (song.id === loadedId) audio.currentTime = startOfSong();
   play(song);
 }
 
 audio.addEventListener('ended', () => { // never fires while looping
-  if (sleepIsUp()) setSleep(0); // and stay quiet
-  else step(1);
+  if (audio.ended) songFinished(); // false if a trimmed end got there first
 });
 
 // After a long time in the background, iPhone can drop its hold on the sound.
@@ -131,7 +176,7 @@ audio.addEventListener('error', async () => {
     return;
   }
   retried = true;
-  const at = audio.currentTime;
+  const at = audio.currentTime || startAt;
   try {
     await loadSound(song.id);
   } catch {
@@ -139,8 +184,7 @@ audio.addEventListener('error', async () => {
     return;
   }
   if (loadedId !== song.id) return;
-  load(song);
-  if (at) audio.addEventListener('loadedmetadata', () => { audio.currentTime = at; }, { once: true });
+  load(song, at);
   startAudio();
 });
 
@@ -154,8 +198,10 @@ for (const type of ['play', 'pause']) {
 
 audio.addEventListener('timeupdate', () => {
   const ring = document.querySelector('.current .ring');
-  if (ring) ring.style.setProperty('--p', audio.duration ? audio.currentTime / audio.duration : 0);
+  const from = startOfSong();
+  if (ring) ring.style.setProperty('--p', audio.duration ? Math.max(0, (audio.currentTime - from) / (endOfSong() - from)) : 0);
   checkSleep();
+  checkEnd();
 });
 
 // ---------- Sleep timer ----------
@@ -181,7 +227,7 @@ function checkSleep() {
   if (!sleepAt) return;
   if (sleepIsUp()) {
     if (audio.paused && !audio.ended) setSleep(0);
-    else if (audio.duration - audio.currentTime > LONG_WAIT) {
+    else if (endOfSong() - audio.currentTime > LONG_WAIT) {
       audio.pause();
       setSleep(0);
     } else setLoop();
@@ -294,7 +340,8 @@ function editRow(song, index) {
   const open = element('button', 'open');
   open.type = 'button';
   const words = element('span', '', song.name);
-  if (groupsOf(song).length) words.append(element('small', '', groupsOf(song).join(', ')));
+  const notes = [...groupsOf(song), ...(song.start || song.end ? ['Trimmed'] : [])];
+  if (notes.length) words.append(element('small', '', notes.join(', ')));
   open.append(disc(song), words);
   open.addEventListener('click', () => openSheet(song));
   row.append(open);
@@ -500,7 +547,7 @@ async function makePack() {
       || (/m4a|mp4/.test(sound.type) ? 'm4a' : 'mp3');
     const base = `${String(i + 1).padStart(2, '0')} ${song.name.replace(/[^\p{L}\p{N} '-]/gu, '').trim() || 'Song'}`;
     const entry = { id: song.id, name: song.name, emoji: song.emoji, color: song.color,
-      groups: groupsOf(song), sound: `songs/${base}.${ending}`, soundType: sound.type };
+      groups: groupsOf(song), start: song.start || 0, end: song.end || null, sound: `songs/${base}.${ending}`, soundType: sound.type };
     files.push({ name: entry.sound, blob: sound });
     if (song.photo) {
       entry.photo = `photos/${base}.jpg`;
@@ -574,7 +621,10 @@ async function openPack(file) {
       if (!playable) { result.unplayable += 1; continue; }
       sounds.set(id, sound);
     }
+    const start = Number(entry.start) > 0 ? Number(entry.start) : 0;
     packed.push({
+      start,
+      end: Number(entry.end) > start ? Number(entry.end) : null,
       id,
       name: String(entry.name).slice(0, 60),
       emoji: EMOJIS.includes(entry.emoji) ? entry.emoji : EMOJIS[0],
@@ -594,6 +644,7 @@ async function openPack(file) {
   songs = all;
   for (const [id, sound] of sounds) urls.set(id, URL.createObjectURL(sound));
   songs.forEach(loadPicture);
+  setLoop();
   if (!currentSong()) currentId = songs.length ? songs[0].id : null;
   return result;
 }
@@ -647,6 +698,7 @@ function openSheet(song) {
   $('name').value = song.name;
   $('new-group').value = '';
   showDraft();
+  openTrim(song);
   $('sheet').showModal();
   $('sheet').scrollTop = 0;
 }
@@ -717,6 +769,105 @@ async function squarePhoto(file) {
   }
 }
 
+// ---------- Trim ----------
+
+const SHORTEST = 1;    // seconds a trimmed song must keep
+const NUDGE = 0.2;
+const HEAR = 4;        // seconds played by "Hear the start / end"
+const preview = new Audio(); // its own player, so the main one keeps its place
+let previewEnd = 0;
+let previewTimer;
+let pausedForPreview = false;
+
+const tenths = (seconds) => Math.round(seconds * 10) / 10;
+
+function clock(seconds) {
+  const t = Math.round(seconds * 10);
+  return `${Math.floor(t / 600)}:${(t % 600 / 10).toFixed(1).padStart(4, '0')}`;
+}
+
+function openTrim(song) {
+  $('trim').disabled = true; // until the phone knows how long the song is
+  $('trim-start-time').textContent = $('trim-end-time').textContent = '';
+  preview.preload = 'metadata';
+  preview.src = urls.get(song.id);
+  preview.load();
+}
+
+preview.addEventListener('loadedmetadata', () => {
+  if (!draft || !Number.isFinite(preview.duration) || preview.duration <= SHORTEST) return;
+  $('trim').disabled = false;
+  showTrim();
+});
+
+function showTrim() {
+  const length = Math.floor(preview.duration * 10) / 10;
+  for (const [key, value] of [['start', draft.start || 0], ['end', draft.end || length]]) {
+    $(`trim-${key}`).max = length;
+    $(`trim-${key}`).value = value;
+    $(`trim-${key}-time`).textContent = clock(value);
+    $(`trim-${key}`).setAttribute('aria-valuetext', clock(value));
+  }
+}
+
+function setTrim(key, value) {
+  const length = Math.floor(preview.duration * 10) / 10;
+  if (key === 'start') {
+    draft.start = tenths(Math.max(0, Math.min(value, (draft.end || length) - SHORTEST)));
+  } else {
+    const end = tenths(Math.max((draft.start || 0) + SHORTEST, value));
+    draft.end = end >= length ? null : end; // null = to the very end
+  }
+  showTrim();
+}
+
+for (const key of ['start', 'end']) {
+  const slider = $(`trim-${key}`);
+  slider.addEventListener('input', () => setTrim(key, Number(slider.value)));
+  $(`trim-${key}-less`).addEventListener('click', () => setTrim(key, Number(slider.value) - NUDGE));
+  $(`trim-${key}-more`).addEventListener('click', () => setTrim(key, Number(slider.value) + NUDGE));
+}
+$('trim-reset').addEventListener('click', () => {
+  draft.start = 0;
+  draft.end = null;
+  showTrim();
+});
+
+function hear(from, to) {
+  if (!audio.paused) {
+    pausedForPreview = true;
+    audio.pause();
+  }
+  previewEnd = to;
+  preview.currentTime = from;
+  preview.play().catch(() => {});
+}
+$('hear-start').addEventListener('click', () => {
+  const start = draft.start || 0;
+  hear(start, Math.min(start + HEAR, draft.end || Infinity));
+});
+$('hear-end').addEventListener('click', () => {
+  const end = draft.end || preview.duration || 0;
+  hear(Math.max(draft.start || 0, end - HEAR), end);
+});
+
+preview.addEventListener('timeupdate', function check() {
+  clearTimeout(previewTimer);
+  if (preview.paused || preview.seeking) return;
+  const left = previewEnd - preview.currentTime;
+  if (left <= 0.01) preview.pause();
+  else if (left < 0.6) previewTimer = setTimeout(check, left * 1000);
+});
+
+// Closed by Save, Cancel or Delete: put the music back as it was.
+$('sheet').addEventListener('close', () => {
+  preview.pause();
+  preview.removeAttribute('src');
+  preview.load();
+  if (pausedForPreview && loadedId) startAudio();
+  pausedForPreview = false;
+});
+
 function loadPicture(song) {
   if (pictures.has(song.id)) URL.revokeObjectURL(pictures.get(song.id));
   pictures.delete(song.id);
@@ -741,7 +892,11 @@ $('sheet-form').addEventListener('submit', async (event) => {
   songs = songs.map((s) => (s.id === song.id ? song : s));
   loadPicture(song);
   if (song.id === loadedId) showOnLockScreen(song);
-  setLoop();
+  if (song.id === loadedId) {
+    setLoop();
+    startAt = song.start || 0;
+    if (audio.currentTime < startOfSong() || audio.currentTime > endOfSong()) audio.currentTime = startOfSong();
+  }
   $('sheet').close();
   render();
 });

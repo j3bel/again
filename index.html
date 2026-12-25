@@ -69,6 +69,26 @@
       <button id="photo" class="pill" type="button">Use a photo</button>
       <h3>Colour</h3>
       <div id="colors"></div>
+      <h3>Trim</h3>
+      <fieldset id="trim" disabled>
+        <div class="trim-row">
+          <label for="trim-start">Starts at <output id="trim-start-time"></output></label>
+          <button id="trim-start-less" class="nudge" type="button" aria-label="Starts at a little earlier">−</button>
+          <input id="trim-start" type="range" min="0" step="0.1">
+          <button id="trim-start-more" class="nudge" type="button" aria-label="Starts at a little later">+</button>
+        </div>
+        <div class="trim-row">
+          <label for="trim-end">Ends at <output id="trim-end-time"></output></label>
+          <button id="trim-end-less" class="nudge" type="button" aria-label="Ends at a little earlier">−</button>
+          <input id="trim-end" type="range" min="0" step="0.1">
+          <button id="trim-end-more" class="nudge" type="button" aria-label="Ends at a little later">+</button>
+        </div>
+        <button id="trim-reset" class="pill" type="button">Use the whole song</button>
+      </fieldset>
+      <div class="hear-buttons">
+        <button id="hear-start" class="pill" type="button">Hear the start</button>
+        <button id="hear-end" class="pill" type="button">Hear the end</button>
+      </div>
       <div class="sheet-buttons">
         <button id="save" class="big" type="submit">Save</button>
         <button id="cancel" class="pill" type="button">Cancel</button>

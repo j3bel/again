@@ -8,14 +8,15 @@ The owner is a beginner to app-making: explain steps plainly, keep the code simp
 
 - **Songs never go in the repo** (it's public; the music is copyrighted). They're
   picked on the phone and kept in IndexedDB `again-music`: store `songs`
-  (`id, name, emoji, color, photo, groups, order`) and store `audio` (the file, by id).
+  (`id, name, emoji, color, photo, groups, start, end, order`) and store `audio` (the file, by id).
 - **Speed / lock screen:** a blob URL for every song is made at start-up, so `play()`
   never waits on the database. Moving on in the background only works on iPhone if the
   `ended` handler starts the next song synchronously; keep it that way.
 - iPhone can drop blob URLs after a long suspend; the audio `error` handler re-reads
   the sound once and resumes.
 - One `<audio>` element, not Web Audio: Web Audio is muted by the silent switch and
-  stops on the lock screen. Repeat one = `audio.loop`.
+  stops on the lock screen. Repeat one = `audio.loop`, except
+  for trimmed songs.
 - `Edit` needs a 0.7 s hold so a child doesn't get in (keyboard / VoiceOver: a press).
 - **Groups:** a song can be in several (`groups`, missing on v1 songs); a group exists
   while a song has it. The chosen group is what Next / Repeat all go through
@@ -27,6 +28,10 @@ The owner is a beginner to app-making: explain steps plainly, keep the code simp
   `pack.json`, `songs/`, `photos/`, sent by the Share sheet (AirDrop). Opening one makes
   matching ids match the pack (name, picture, colour, groups, order), adds new songs, and
   never removes any. All or nothing. Packs hold the music: never commit or host one.
+- **Trim** is only two numbers (`start`, `end` in seconds; missing / 0 / null = whole
+  song); the file is never cut. `audio.loop` can't loop part of a file, so trimmed songs
+  go round in `songFinished()`, reached from `ended` or `checkEnd()` (on `timeupdate`,
+  plus a timer for the last half second). The sheet previews on its own `<audio>`.
 - iPhone doesn't let web pages set the volume, so there's no volume control.
 - **Every published change bumps** `APP_VERSION` in `app.js` and `VERSION` in `sw.js`.
   New files go in `sw.js`'s `FILES`. Cache names need the `again-` prefix: all
