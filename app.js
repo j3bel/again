@@ -1,6 +1,6 @@
 'use strict';
 
-const APP_VERSION = 4; // bump together with VERSION in sw.js
+const APP_VERSION = 5; // bump together with VERSION in sw.js
 
 const EMOJIS = ['🦄', '🐻', '🚌', '⭐', '🐸', '🌈', '🦁', '🐟', '🚀', '🐰', '🦆', '🌙',
   '❄️', '🦖', '🐝', '👑', '🐶', '🐱', '🍎', '🎈', '🚂', '🦋', '🌻', '💃'];
@@ -61,12 +61,40 @@ const playlist = () => (group ? songs.filter((s) => groupsOf(s).includes(group))
 // ---------- Playing ----------
 
 let startAt = 0; // where to begin once the song is open
+// What `audio` holds: which part of that file to play, and how far into the
+// original song the file begins (a faded copy begins at the trimmed start).
+let loaded = { url: '', start: 0, end: null, offset: 0, trim: '' };
 
+const trimOf = (song) => `${song.start || 0}-${song.end || ''}`;
+
+// The faded copy if it's ready and still matches the trim, else the original.
+function sourceOf(song) {
+  const copy = faded.get(song.id);
+  const trim = trimOf(song);
+  if (fadeOn && copy && copy.trim === trim) {
+    return { url: copy.url, start: 0, end: null, offset: song.start || 0, trim };
+  }
+  return { url: urls.get(song.id), start: song.start || 0, end: song.end || null, offset: 0, trim };
+}
+
+// `at` is in seconds of the original song.
 function load(song, at = song.start || 0) {
   loadedId = song.id;
-  startAt = at;
-  audio.src = urls.get(song.id);
+  loaded = sourceOf(song);
+  startAt = Math.max(0, at - loaded.offset);
+  audio.src = loaded.url;
   setLoop();
+}
+
+// After a trim changed: carry on from the same spot, or from the new start.
+function applyTrim() {
+  const song = loadedSong();
+  if (!song || loaded.trim === trimOf(song)) return;
+  const at = audio.currentTime + loaded.offset;
+  const from = song.start || 0;
+  const wasPlaying = !audio.paused;
+  load(song, at < from || (song.end && at > song.end) ? from : at);
+  if (wasPlaying) startAudio();
 }
 
 // Runs before any sound comes out, so a trimmed start is never heard.
@@ -75,12 +103,9 @@ audio.addEventListener('loadedmetadata', () => {
 });
 
 // Trimmed songs keep their whole file; `start` / `end` (seconds) say what to play.
-const loadedSong = () => songs.find((s) => s.id === loadedId) || {};
-const startOfSong = () => {
-  const start = loadedSong().start || 0;
-  return start < audio.duration - 0.5 ? start : 0;
-};
-const endOfSong = () => Math.min(loadedSong().end || Infinity, audio.duration || Infinity);
+const loadedSong = () => songs.find((s) => s.id === loadedId);
+const startOfSong = () => (loaded.start < audio.duration - 0.5 ? loaded.start : 0);
+const endOfSong = () => Math.min(loaded.end || Infinity, audio.duration || Infinity);
 
 function repeating() {
   // With one song there's nothing else to move on to.
@@ -90,10 +115,11 @@ function repeating() {
 }
 
 // The phone's own looping is smoothest, but always plays the whole file:
-// trimmed songs go round through songFinished() instead.
+// trimmed songs go round through songFinished() instead, and so does a song
+// whose faded copy has just become ready, to switch over between repeats.
 function setLoop() {
-  const { start, end } = loadedSong();
-  audio.loop = repeating() && !start && !end;
+  const song = loadedSong();
+  audio.loop = !!song && repeating() && !loaded.start && !loaded.end && sourceOf(song).url === loaded.url;
 }
 
 function songFinished() {
@@ -102,7 +128,9 @@ function songFinished() {
     audio.currentTime = startOfSong();
     setSleep(0); // and stay quiet
   } else if (repeating()) {
-    audio.currentTime = startOfSong();
+    const song = loadedSong();
+    if (song && sourceOf(song).url !== loaded.url) load(song);
+    else audio.currentTime = startOfSong();
     if (audio.paused) startAudio();
   } else step(1);
 }
@@ -112,7 +140,7 @@ function songFinished() {
 let endTimer;
 function checkEnd() {
   clearTimeout(endTimer);
-  const { end } = loadedSong();
+  const { end } = loaded;
   if (!end || audio.paused || audio.seeking) return;
   const left = end - audio.currentTime;
   if (left <= 0.01) songFinished();
@@ -176,7 +204,7 @@ audio.addEventListener('error', async () => {
     return;
   }
   retried = true;
-  const at = audio.currentTime || startAt;
+  const at = (audio.currentTime || startAt) + loaded.offset;
   try {
     await loadSound(song.id);
   } catch {
@@ -391,6 +419,7 @@ function render() {
   $('empty').hidden = !none;
   $('add-area').hidden = !(none || editing);
   $('share-pack').hidden = none;
+  $('fade').hidden = none;
   $('player').hidden = none || editing;
   $('edit').hidden = none;
   $('edit').textContent = editing ? 'Done' : 'Edit';
@@ -524,6 +553,7 @@ $('song-files').addEventListener('change', async () => {
   $('add').disabled = false;
   $('add').textContent = 'Add songs';
   chooseGroup(''); // so the new songs are on screen
+  makeFades();
   if (full) toast('This phone is out of space for songs');
   else if (unplayable.length) toast(`This phone can't play ${unplayable.join(', ')}. MP3 and M4A files work; streaming-service downloads are locked.`);
   else if (failed) toast(`${failed} song${failed > 1 ? 's' : ''} couldn't be saved. Try adding again.`);
@@ -644,7 +674,9 @@ async function openPack(file) {
   songs = all;
   for (const [id, sound] of sounds) urls.set(id, URL.createObjectURL(sound));
   songs.forEach(loadPicture);
+  applyTrim();
   setLoop();
+  makeFades();
   if (!currentSong()) currentId = songs.length ? songs[0].id : null;
   return result;
 }
@@ -674,6 +706,73 @@ $('pack-file').addEventListener('change', async () => {
   toast(message);
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 });
+
+// ---------- Gentle fade ----------
+// iPhone won't let a web page change the volume, so each song gets a second
+// copy with its trim and fades built in (see fade.js). It's made in the
+// background; until it's ready the original plays.
+
+const faded = new Map(); // song id -> { url, trim }
+let fadeOn = localStorage.getItem('again-fade') !== 'off';
+const fadedKey = (id) => `${id}:faded`; // where it's kept, in the `audio` store
+
+function keepFaded(id, { sound, trim }) {
+  // The old copy may still be playing: leave it a while before letting go.
+  const old = faded.get(id);
+  if (old) setTimeout(() => URL.revokeObjectURL(old.url), old.trim === trim ? 0 : 3600000);
+  faded.set(id, { url: URL.createObjectURL(sound), trim });
+}
+
+// Counts tries, kept on the phone: if a song ever makes the app crash, it is
+// left without a fade instead of crashing every time the app opens.
+const tries = JSON.parse(localStorage.getItem('again-fade-tries') || '{}');
+function countTry(key, count) {
+  if (count) tries[key] = count;
+  else delete tries[key];
+  localStorage.setItem('again-fade-tries', JSON.stringify(tries));
+}
+const tryKey = (song) => `${song.id} ${trimOf(song)}`;
+
+let makingFades = false;
+async function makeFades() {
+  if (makingFades) return;
+  makingFades = true;
+  for (;;) {
+    const song = fadeOn && songs.find((s) => urls.has(s.id)
+      && (!faded.has(s.id) || faded.get(s.id).trim !== trimOf(s)) && (tries[tryKey(s)] || 0) < 2);
+    if (!song) break;
+    const trim = trimOf(song);
+    const key = tryKey(song);
+    countTry(key, (tries[key] || 0) + 1);
+    try {
+      const original = await database('readonly', (_, audioStore) => audioStore.get(song.id));
+      const sound = await fadedCopy(original, song.start || 0, song.end || null);
+      if (songs.some((s) => s.id === song.id)) { // not deleted meanwhile
+        await database('readwrite', (_, audioStore) => { audioStore.put({ sound, trim }, fadedKey(song.id)); });
+        keepFaded(song.id, { sound, trim });
+      }
+      countTry(key, 0);
+      setLoop();
+    } catch {
+      countTry(key, 2); // too long, or no space: it plays without a fade
+    }
+  }
+  makingFades = false;
+}
+
+function showFade() {
+  $('fade').textContent = `Gentle fade: ${fadeOn ? 'on' : 'off'}`;
+  $('fade').setAttribute('aria-pressed', fadeOn);
+}
+$('fade').addEventListener('click', () => {
+  fadeOn = !fadeOn;
+  localStorage.setItem('again-fade', fadeOn ? 'on' : 'off');
+  for (const key of Object.keys(tries)) countTry(key, 0); // turning it on tries every song again
+  showFade();
+  setLoop();
+  makeFades();
+});
+showFade();
 
 // ---------- Changing songs ----------
 
@@ -892,11 +991,8 @@ $('sheet-form').addEventListener('submit', async (event) => {
   songs = songs.map((s) => (s.id === song.id ? song : s));
   loadPicture(song);
   if (song.id === loadedId) showOnLockScreen(song);
-  if (song.id === loadedId) {
-    setLoop();
-    startAt = song.start || 0;
-    if (audio.currentTime < startOfSong() || audio.currentTime > endOfSong()) audio.currentTime = startOfSong();
-  }
+  applyTrim();
+  makeFades();
   $('sheet').close();
   render();
 });
@@ -914,6 +1010,7 @@ $('delete').addEventListener('click', async () => {
     await database('readwrite', (songStore, audioStore) => {
       songStore.delete(id);
       audioStore.delete(id);
+      audioStore.delete(fadedKey(id));
     });
   } catch {
     toast("Couldn't delete. Try again.");
@@ -929,6 +1026,8 @@ $('delete').addEventListener('click', async () => {
   if (currentId === id) currentId = songs.length ? songs[0].id : null;
   URL.revokeObjectURL(urls.get(id));
   urls.delete(id);
+  if (faded.has(id)) URL.revokeObjectURL(faded.get(id).url);
+  faded.delete(id);
   loadPicture({ id, photo: null });
   setLoop();
   $('sheet').close();
@@ -942,6 +1041,8 @@ async function loadSound(id) {
   if (!sound) throw new Error('missing');
   if (urls.has(id)) URL.revokeObjectURL(urls.get(id));
   urls.set(id, URL.createObjectURL(sound));
+  const copy = await database('readonly', (_, audioStore) => audioStore.get(fadedKey(id)));
+  if (copy) keepFaded(id, copy);
 }
 
 async function start() {
@@ -962,6 +1063,7 @@ async function start() {
   if (!currentSong()) currentId = songs.length ? songs[0].id : null;
   render();
   if (currentSong() && urls.has(currentId)) load(currentSong());
+  makeFades();
 }
 start();
 

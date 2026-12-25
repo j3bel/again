@@ -29,10 +29,17 @@ The owner is a beginner to app-making: explain steps plainly, keep the code simp
   matching ids match the pack (name, picture, colour, groups, order), adds new songs, and
   never removes any. All or nothing. Packs hold the music: never commit or host one.
 - **Trim** is only two numbers (`start`, `end` in seconds; missing / 0 / null = whole
-  song); the file is never cut. `audio.loop` can't loop part of a file, so trimmed songs
-  go round in `songFinished()`, reached from `ended` or `checkEnd()` (on `timeupdate`,
+  song); the file is never cut. `audio.loop` can't loop part of a file, so trimmed
+  originals go round in `songFinished()`, reached from `ended` or `checkEnd()` (on `timeupdate`,
   plus a timer for the last half second). The sheet previews on its own `<audio>`.
-- iPhone doesn't let web pages set the volume, so there's no volume control.
+- **Gentle fade** (`fade.js`, on by default, one switch for all songs): web pages can't
+  be relied on to set the volume on iPhone, and Web Audio stops on the lock screen, so
+  each song gets a WAV copy with trim and fades (1 s in, 3 s out) built in. Stored in
+  `audio` under `<id>:faded` as `{ sound, trim }` (about 10 MB a minute); rebuilt when
+  the trim changes; not in packs. Songs over 8 minutes play without (memory).
+  `sourceOf(song)` picks the copy or the original; a newly ready copy is switched to
+  between repeats, never mid-song. Two failed tries = left without a fade.
+- No volume control, for the same reason.
 - **Every published change bumps** `APP_VERSION` in `app.js` and `VERSION` in `sw.js`.
   New files go in `sw.js`'s `FILES`. Cache names need the `again-` prefix: all
   j3bel.github.io apps share one cache area in a normal browser.

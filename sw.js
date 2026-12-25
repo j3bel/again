@@ -4,12 +4,13 @@
 // (The songs are not here: they live in the phone's database, see app.js.)
 
 const PREFIX = 'again-';
-const VERSION = PREFIX + 'v4';
+const VERSION = PREFIX + 'v5';
 const FILES = [
   './',
   'index.html',
   'style.css',
   'zip.js',
+  'fade.js',
   'app.js',
   'manifest.webmanifest',
   'icons/icon.svg',
